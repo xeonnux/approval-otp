@@ -36,27 +36,28 @@ Neither file ever holds a code. Codex never writes `codes.json`, so it can be co
 from another machine at any time without bringing a used code back. Paths:
 `APPROVAL_OTP_STORE` and `APPROVAL_OTP_USED`.
 
-**Claude's bot and Codex on different machines:** set `APPROVAL_OTP_SYNC_TO` where
+**Only if Claude's bot and Codex are ever on different machines:** set `APPROVAL_OTP_SYNC_TO` where
 Claude runs, to an `scp` target such as `codex@agent-vm:.approval-otp/codes.json`.
 `issue.mjs` copies the store there after each code, and reports an error (so no code is
 sent) if the copy fails. That needs SSH key access from Claude's machine to the VM.
 
 ## Setup
 
-**Where the Claude Discord bot runs** (Claude Code with the Discord channel plugin):
+**On the VM where the Claude Discord bot and Codex run** (Claude Code with the Discord
+channel plugin), as the OS user that runs both:
 
 ```sh
 git clone https://github.com/xeonnux/approval-otp ~/approval-otp
-mkdir -p ~/.approval-otp ~/.claude/skills
-echo '<Fabrice Discord user id>' > ~/.approval-otp/discord-owner-id
-ln -s ~/approval-otp/skills/approval-otp ~/.claude/skills/approval-otp
+bash ~/approval-otp/install.sh <Fabrice Discord user id>
 ```
+
+Then restart the Claude Discord session so it picks up the skill.
 
 Fabrice's Discord user id: Discord → Settings → Advanced → Developer Mode on, then
 right-click your name → Copy User ID. Fabrice must be allowed to DM the bot (the
 plugin's `/discord:access`).
 
-**Where Codex runs:** clone the repo, then for each PR comment starting with `Approve`,
+**Codex:** for each PR comment starting with `Approve`,
 run `verify.mjs` with the repo, PR number, comment author login and comment body. Treat
 the PR as approved only on exit 0. Read the store only through `verify.mjs`.
 
