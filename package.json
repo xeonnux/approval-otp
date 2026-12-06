@@ -3,12 +3,12 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "One-time approval codes sent by Discord DM and checked on GitHub PR comments",
+  "description": "One-time PR approval codes: the Claude Discord bot DMs them, Codex checks them",
   "engines": {
     "node": ">=22"
   },
   "scripts": {
-    "start": "node bot.mjs",
+    "issue": "node issue.mjs",
     "verify": "node verify.mjs",
     "test": "node --test otp.test.mjs"
   }

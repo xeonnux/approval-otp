@@ -1,10 +1,10 @@
 // One-time approval codes.
 //
-// The bot calls issueCode(): it makes a random code, stores only its SHA-256 hash in a
-// JSON file, and DMs the code to Fabrice. Fabrice comments `Approve <code>` on the PR.
-// The checker (Codex or any agent) calls verify.mjs / consumeCode(), which checks the hash,
-// the expiry, the repo and PR, and that the code is unused, then marks it used.
-// A code works once. Not tied to any one project.
+// The Claude Discord bot runs issue.mjs (issueCode()): it makes a random code, stores only
+// its SHA-256 hash in codes.json, and the bot DMs the code to Fabrice. Fabrice comments
+// `Approve <code>` on the PR. The checker (Codex) runs verify.mjs (consumeCode()), which
+// reads codes.json, checks the hash, expiry, repo and PR, and records the code as used in
+// its own used.json. A code works once. Not tied to any one project.
 import { createHash, randomInt, timingSafeEqual } from 'node:crypto';
 import {
   closeSync,
@@ -93,10 +93,14 @@ function withLock(path, fn) {
 
 const DAY = 24 * 60 * 60 * 1000;
 
+/** Where the checker records used codes: next to the store unless set. */
+export const usedPathFor = (store) =>
+  process.env.APPROVAL_OTP_USED ?? join(dirname(store), 'used.json');
+
 /**
  * Make a new code. `repo` ("owner/name") and `pr` (a number) tie it to one PR; leaving
  * both null lets it approve any one PR. Asking again for the same PR (or again with no
- * PR) cancels the earlier unused code.
+ * PR) replaces the earlier code. Only the issuer writes the store.
  */
 export function issueCode({
   repo = null,
@@ -113,59 +117,58 @@ export function issueCode({
   withLock(store, () => {
     const data = readStore(store);
     data.codes = data.codes.filter(
-      (c) =>
-        // keep a day of history for the log, drop the rest
-        now.getTime() - Date.parse(c.createdAt) < DAY &&
-        // a new request replaces an unused code for the same PR
-        !(c.usedAt === null && c.repo === repo && c.pr === pr),
+      (c) => now.getTime() - Date.parse(c.createdAt) < DAY && !(c.repo === repo && c.pr === pr),
     );
-    data.codes.push({
-      hash: hashCode(code),
-      repo,
-      pr,
-      createdAt,
-      expiresAt,
-      usedAt: null,
-      usedOn: null,
-    });
+    data.codes.push({ hash: hashCode(code), repo, pr, createdAt, expiresAt });
     writeStore(store, data);
   });
   return { code, repo, pr, expiresAt };
 }
 
 /**
- * Check a code for a PR and, if it is good, mark it used.
+ * Check a code for a PR. The store is only read; the checker keeps its own record of
+ * used codes (usedPathFor(store)), so the store can be copied over from another machine
+ * at any time without bringing a used code back to life.
  * Returns { ok: true } or { ok: false, reason }.
  */
-export function consumeCode({ code, repo, pr, now = new Date(), store = DEFAULT_STORE }) {
+export function consumeCode({
+  code,
+  repo,
+  pr,
+  now = new Date(),
+  store = DEFAULT_STORE,
+  used = usedPathFor(store),
+}) {
   repo = normRepo(repo);
   if (!code) return { ok: false, reason: 'no code' };
-  if (!repo || !/^[\w.-]+\/[\w.-]+$/.test(repo))
+  if (!repo || !/^[\w.-]+\/[\w.-]+$/.test(repo)) {
     return { ok: false, reason: 'no repo (owner/name)' };
+  }
   if (!Number.isInteger(pr)) return { ok: false, reason: 'no PR number' };
   const hash = hashCode(code);
-  return withLock(store, () => {
-    const data = readStore(store);
-    const entry = data.codes.find((c) => sameHash(c.hash, hash));
-    if (!entry) return { ok: false, reason: 'unknown code' };
-    if (entry.usedAt) return { ok: false, reason: `already used on ${entry.usedOn}` };
-    if (now.getTime() > Date.parse(entry.expiresAt)) return { ok: false, reason: 'expired' };
-    if (entry.pr !== null && (entry.repo !== repo || entry.pr !== pr)) {
-      return { ok: false, reason: `issued for ${label(entry.repo, entry.pr)}` };
-    }
-    entry.usedAt = now.toISOString();
-    entry.usedOn = label(repo, pr);
-    writeStore(store, data);
+  const entry = readStore(store).codes.find((c) => sameHash(c.hash, hash));
+  if (!entry) return { ok: false, reason: 'unknown code' };
+  if (now.getTime() > Date.parse(entry.expiresAt)) return { ok: false, reason: 'expired' };
+  if (entry.pr !== null && (entry.repo !== repo || entry.pr !== pr)) {
+    return { ok: false, reason: `issued for ${label(entry.repo, entry.pr)}` };
+  }
+  return withLock(used, () => {
+    const ledger = readStore(used);
+    const prior = ledger.codes.find((c) => sameHash(c.hash, hash));
+    if (prior) return { ok: false, reason: `already used on ${prior.usedOn}` };
+    ledger.codes = ledger.codes.filter((c) => now.getTime() - Date.parse(c.usedAt) < 2 * DAY);
+    ledger.codes.push({ hash, usedAt: now.toISOString(), usedOn: label(repo, pr) });
+    writeStore(used, ledger);
     return { ok: true };
   });
 }
 
-const TRIGGER = /^\s*claude[\s,:!]+send\s+me\s+(?:the\s+|an?\s+)?approval\s+otp\b(.*)$/is;
+const TRIGGER = /^\s*(?:claude[\s,:!]+)?send\s+me\s+(?:the\s+|an?\s+)?approval\s+otp\b(.*)$/is;
 const TARGET =
   /(?:github\.com\/([\w.-]+)\/([\w.-]+)\/pull\/(\d+))|(?:\b(?:([\w.-]+)\/)?([\w.-]+)\s*#\s*(\d+))/i;
 
 /**
- * Parse "Claude send me the approval otp", optionally followed by a PR:
+ * Parse "[Claude] send me the approval otp", optionally followed by a PR:
  * "for xeonnux/mycarwash#72", "for mycarwash#72" (owner defaults to DEFAULT_GITHUB_OWNER)
  * or a GitHub PR link. Returns null when the message is not a request, else { repo, pr }
  * (both null for a code that works on any one PR), or { error } for an unreadable PR.
