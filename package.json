@@ -1,0 +1,15 @@
+{
+  "name": "approval-otp",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "One-time approval codes sent by Discord DM and checked on GitHub PR comments",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node bot.mjs",
+    "verify": "node verify.mjs",
+    "test": "node --test otp.test.mjs"
+  }
+}
