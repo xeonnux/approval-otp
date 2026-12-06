@@ -93,3 +93,15 @@ directly: it locks the file and marks the code used in one step.
    the commands).
 
 Never commit the token. Tests: `npm test`. No dependencies.
+
+## For the agent setting this up (Codex)
+
+- Run the bot as a **separate Discord application** with its own token. Don't reuse
+  another bot's token: two connections on one token can miss or double-handle messages.
+- Run it as the same OS user that runs your approval check, so both use the same
+  `~/.approval-otp/codes.json`.
+- In your approval flow, for each PR comment that starts with `Approve`, run `verify.mjs`
+  with the repo, PR number, the comment author's login and the comment body. Treat the
+  PR as approved only on exit code 0. Don't read or edit `codes.json` yourself.
+- Check it works: ask for a code on Discord, then run `verify.mjs` with that code twice.
+  The first run should print `{"ok":true}` and the second should say `already used`.
